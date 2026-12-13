@@ -273,17 +273,22 @@ function Install-JaxShellIntegration {
         if ($PSCmdlet.ShouldProcess($resolvedInstallRoot, 'Install Jax zsh/bash integration')) {
             New-Item -ItemType Directory -Path $resolvedInstallRoot -Force | Out-Null
             foreach ($file in $requiredFiles) {
-                Copy-Item -LiteralPath (Join-Path $sourceRoot $file) `
-                    -Destination (Join-Path $resolvedInstallRoot $file) -Force
+                if ($file -in @('jax.zsh', 'jax.bash')) {
+                    $content = [IO.File]::ReadAllText((Join-Path $sourceRoot $file)).Replace("`r`n", "`n")
+                    [IO.File]::WriteAllText((Join-Path $resolvedInstallRoot $file), $content, [Text.UTF8Encoding]::new($false))
+                } else {
+                    Copy-Item -LiteralPath (Join-Path $sourceRoot $file) `
+                        -Destination (Join-Path $resolvedInstallRoot $file) -Force
+                }
             }
 
             $shimRoot = Join-Path $resolvedInstallRoot 'bin'
             New-Item -ItemType Directory -Path $shimRoot -Force | Out-Null
             foreach ($shim in $requiredShims) {
                 $shimDestination = Join-Path $shimRoot $shim
-                Copy-Item -LiteralPath (Join-Path $sourceRoot "bin/$shim") `
-                    -Destination $shimDestination -Force
-                # Copy-Item does not guarantee the Unix execute bit survives.
+                $content = [IO.File]::ReadAllText((Join-Path $sourceRoot "bin/$shim")).Replace("`r`n", "`n")
+                [IO.File]::WriteAllText($shimDestination, $content, [Text.UTF8Encoding]::new($false))
+                # Ensure the installed shim is executable.
                 & /bin/chmod 'a+x' $shimDestination
                 if ($LASTEXITCODE -ne 0) {
                     throw "Failed to make the Jax shim executable: $shimDestination"

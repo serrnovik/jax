@@ -43,6 +43,10 @@ function Get-JaxVaultStatus {
     Write-Host "Address: $addr"
     Write-Host "Token:   $tokenStatus"
     Write-Host "Token path: $tokenPath"
+    $readPath = Resolve-JaxVaultSavedTokenPath -TokenPath $tokenPath -VaultConfig $vaultCfg
+    if ($readPath -ne $tokenPath) {
+        Write-Host "Token read from: $readPath (newest extraTokenPaths copy)"
+    }
     $addressCheck = Test-JaxVaultTokenAddress -TokenPath $tokenPath -ConfiguredAddress $cfgAddr
     if (-not [string]::IsNullOrWhiteSpace($addressCheck.SavedAddress)) {
         Write-Host "Token issued by: $($addressCheck.SavedAddress)"

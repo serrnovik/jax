@@ -279,6 +279,30 @@ function Set-JaxVaultToken {
         Remove-Item -LiteralPath $addressPath -Force -ErrorAction SilentlyContinue
     }
 
+    # Keep tools that read their own token file (plugins.config.vault.extraTokenPaths)
+    # in step with this login, so they never hold a stale token next to this one.
+    foreach ($extraPath in @(Get-JaxVaultExtraTokenPaths -VaultConfig $vaultCfg -PrimaryTokenPath $tokenPath)) {
+        try {
+            $extraDir = Split-Path -Parent $extraPath
+            $createdDir = $false
+            if (-not (Test-Path -LiteralPath $extraDir)) {
+                [System.IO.Directory]::CreateDirectory($extraDir) | Out-Null
+                $createdDir = $true
+            }
+            Set-Content -LiteralPath $extraPath -Value $VaultToken -Force
+            try {
+                Set-JaxVaultTokenPermissions -TokenDirectory $extraDir -TokenPath $extraPath -FileOnly:(-not $createdDir)
+            } catch {
+                # Never leave a token copy readable by others.
+                Remove-Item -LiteralPath $extraPath -Force -ErrorAction SilentlyContinue
+                throw
+            }
+            Write-Host "Vault token also saved to: $extraPath" -ForegroundColor Cyan
+        } catch {
+            Write-Warning "Could not write the extra token copy '$extraPath': $($_.Exception.Message)"
+        }
+    }
+
     # Also set in current session
     $env:VAULT_TOKEN = $VaultToken
 

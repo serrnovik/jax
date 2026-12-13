@@ -962,8 +962,16 @@ agreed; basic scaffolds are implemented for several of them.
     `<repo-key>`, i.e. `~/.jax/<repo-key>/vault/token`). An `address` file next
     to the token records the issuing Vault; jax warns when it differs from
     plugins.config.vault.address. jax never reads or writes `~/.vault-token`.
+  - Extra copies: plugins.config.vault.extraTokenPaths (list; relative to HOME
+    or absolute). For legacy setups where another tool also logs in: `jax vault
+    login` writes the token to each path, and jax reads the newest of the repo
+    token and these copies (also for `jax vault env`). The issuer address check
+    uses the repo token only. `jax vault reset` keeps the copies (other tools own
+    them) and warns that jax still reads them. Without the option nothing changes.
+    `~/.vault-token` is refused.
   - `jax vault env [bash]`: prints shell code that sets VAULT_ADDR/VAULT_TOKEN
-    from the repository token, for `eval` / `Invoke-Expression`.
+    from the repository token (or the newest extraTokenPaths copy), for `eval` /
+    `Invoke-Expression`.
 
 - dotenv (implemented, minimal)
   - Purpose: local .env loader with configurable patterns.

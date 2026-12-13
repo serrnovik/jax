@@ -61,18 +61,21 @@ function Get-JaxVaultToken {
         }
     }
 
-    $tokenPath = Get-JaxVaultTokenPath
-    if (Test-Path $tokenPath) {
+    $repoTokenPath = Get-JaxVaultTokenPath
+    # Legacy setups (extraTokenPaths) may be logged in by another tool: read the newest copy.
+    # The issuer check stays on the repository token, the only one with an address file.
+    $tokenPath = Resolve-JaxVaultSavedTokenPath -TokenPath $repoTokenPath -VaultConfig $vaultCfg
+    if (Test-Path -LiteralPath $tokenPath) {
         try {
             # Simple storage for now, rely on FS permissions.
             # Ideally use DPAPI/Keychain but cross-platform logic is complex in pure PS.
-            $token = Get-Content -Path $tokenPath -Raw -ErrorAction SilentlyContinue
+            $token = Get-Content -LiteralPath $tokenPath -Raw -ErrorAction SilentlyContinue
             if (-not [string]::IsNullOrWhiteSpace($token)) {
                 $configuredAddress = $null
                 if ($vaultCfg -and $vaultCfg.Contains('address') -and $vaultCfg['address'] -is [string]) {
                     $configuredAddress = [string]$vaultCfg['address']
                 }
-                Test-JaxVaultTokenAddress -TokenPath $tokenPath -ConfiguredAddress $configuredAddress -Warn | Out-Null
+                Test-JaxVaultTokenAddress -TokenPath $repoTokenPath -ConfiguredAddress $configuredAddress -Warn | Out-Null
                 return $token.Trim()
             }
         } catch {}

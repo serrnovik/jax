@@ -208,6 +208,39 @@ Describe 'Standalone Jax packaging' {
             Should -Be 1
     }
 
+    It 'normalizes CRLF shell sources to BOM-free LF and keeps shims executable' -Skip:($IsWindows) {
+        $crlfRoot = Join-Path $script:testRoot 'crlf-integration-source'
+        Copy-Item -LiteralPath $script:installRoot -Destination $crlfRoot -Recurse
+        $files = @('jax.zsh', 'jax.bash', 'bin/jax', 'bin/jx', 'bin/jxs')
+        foreach ($file in $files) {
+            $path = Join-Path $crlfRoot "shell/$file"
+            $content = [IO.File]::ReadAllText($path).Replace("`r`n", "`n").Replace("`n", "`r`n")
+            [IO.File]::WriteAllText($path, $content, [Text.UTF8Encoding]::new($true))
+        }
+
+        try {
+            Import-Module (Join-Path $crlfRoot 'Jax.psd1') -Force
+            $shellRoot = Join-Path $script:testRoot 'lf-installed'
+            Install-JaxShellIntegration -Shell zsh, bash -InstallRoot $shellRoot `
+                -ZshProfilePath (Join-Path $script:testRoot 'lf.zshrc') `
+                -BashProfilePath (Join-Path $script:testRoot 'lf.bashrc') `
+                -BashLoginProfilePath (Join-Path $script:testRoot 'lf.bash_profile')
+
+            foreach ($file in $files) {
+                $path = Join-Path $shellRoot $file
+                [IO.File]::ReadAllText($path) | Should -Not -Match "`r"
+                [Convert]::ToHexString([IO.File]::ReadAllBytes($path)) | Should -Not -Match '^EFBBBF'
+                if ($file -like 'bin/*') {
+                    & /bin/test -x $path
+                    $LASTEXITCODE | Should -Be 0 -Because "$file must be executable"
+                }
+            }
+        } finally {
+            Remove-Module Jax -Force -ErrorAction SilentlyContinue
+            Import-Module (Join-Path $script:installRoot 'Jax.psd1') -Force
+        }
+    }
+
     It 'uses the platform default Unix shell when SHELL is unavailable' -Skip:($IsWindows) {
         Import-Module (Join-Path $script:installRoot 'Jax.psd1') -Force
         $shellRoot = Join-Path $script:testRoot 'default-shell-integration'

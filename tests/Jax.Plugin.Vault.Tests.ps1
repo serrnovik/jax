@@ -823,6 +823,316 @@ jax:
             }
         }
 
+        Context "Extra token copies" {
+            It "writes the login token to each extraTokenPaths entry, relative to HOME" {
+                $fakeHome = Join-Path $TestDrive 'home-copies'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig {
+                    @{
+                        address         = 'https://cfg.example'
+                        tokenDir        = '.jax/repo/vault'
+                        extraTokenPaths = @('.legacy-vault/token', '~/other/token', '.jax/repo/vault/token')
+                    }
+                }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Set-JaxVaultToken -Method token -VaultToken 'fresh' 6>$null | Out-Null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+
+                $legacy = Join-Path $fakeHome '.legacy-vault/token'
+                (Get-Content -LiteralPath $primary -Raw).Trim() | Should -Be 'fresh'
+                (Get-Content -LiteralPath $legacy -Raw).Trim() | Should -Be 'fresh'
+                (Get-Content -LiteralPath (Join-Path $fakeHome 'other/token') -Raw).Trim() | Should -Be 'fresh'
+                if (-not $IsWindows) {
+                    [IO.File]::GetUnixFileMode($legacy) | Should -Be (
+                        [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
+                    )
+                }
+            }
+
+            It "replaces a stale copy instead of leaving it behind" {
+                $fakeHome = Join-Path $TestDrive 'home-stale'
+                $legacy = Join-Path $fakeHome '.legacy-vault/token'
+                New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force | Out-Null
+                Set-Content -LiteralPath $legacy -Value 'stale'
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig {
+                    @{ address = 'https://cfg.example'; tokenDir = '.jax/repo/vault'; extraTokenPaths = '.legacy-vault/token' }
+                }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Set-JaxVaultToken -Method token -VaultToken 'fresh' 6>$null | Out-Null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+
+                (Get-Content -LiteralPath $legacy -Raw).Trim() | Should -Be 'fresh'
+            }
+
+            It "never resolves the shared Vault CLI token file" {
+                Mock Write-Warning {}
+                $paths = @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @('.vault-token', '~/.vault-token', '.legacy-vault/token') })
+                $paths.Count | Should -Be 1
+                $paths[0] | Should -Be ([IO.Path]::GetFullPath((Join-Path $HOME '.legacy-vault/token')))
+                Assert-MockCalled Write-Warning -Times 2
+            }
+
+            It "Get-JaxVaultToken reads a copy another tool wrote after the jax login" {
+                $fakeHome = Join-Path $TestDrive 'home-read'
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                $legacy = Join-Path $fakeHome '.legacy-vault/token'
+                foreach ($p in @($primary, $legacy)) { New-Item -ItemType Directory -Path (Split-Path -Parent $p) -Force | Out-Null }
+                Set-Content -LiteralPath $primary -Value 'jax-old'
+                Set-Content -LiteralPath $legacy -Value 'other-tool-new'
+                (Get-Item -LiteralPath $primary).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+                Mock Get-JaxVaultInjectorTokenPath { $null }
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ extraTokenPaths = @('.legacy-vault/token') } }
+                $oldHome = $HOME
+                $oldRole = $env:VAULT_ROLE_ID
+                Remove-Item Env:\VAULT_ROLE_ID -ErrorAction SilentlyContinue
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Get-JaxVaultToken | Should -Be 'other-tool-new'
+                    (Get-Item -LiteralPath $primary).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(1)
+                    Get-JaxVaultToken | Should -Be 'jax-old'
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    if ($null -ne $oldRole) { $env:VAULT_ROLE_ID = $oldRole }
+                }
+            }
+
+            It "keeps the issuer check on the repository token when an extra copy is read" {
+                $fakeHome = Join-Path $TestDrive 'home-addr'
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                $legacy = Join-Path $fakeHome '.legacy-vault/token'
+                foreach ($p in @($primary, $legacy)) { New-Item -ItemType Directory -Path (Split-Path -Parent $p) -Force | Out-Null }
+                Set-Content -LiteralPath $primary -Value 'jax-old'
+                Set-Content -LiteralPath (Join-Path (Split-Path -Parent $primary) 'address') -Value 'https://other.example'
+                Set-Content -LiteralPath $legacy -Value 'other-tool-new'
+                (Get-Item -LiteralPath $primary).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+                Mock Get-JaxVaultInjectorTokenPath { $null }
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ address = 'https://repo.example'; extraTokenPaths = @('.legacy-vault/token') } }
+                Mock Write-Warning {}
+                $oldHome = $HOME
+                $oldRole = $env:VAULT_ROLE_ID
+                Remove-Item Env:\VAULT_ROLE_ID -ErrorAction SilentlyContinue
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Get-JaxVaultToken | Should -Be 'other-tool-new'
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    if ($null -ne $oldRole) { $env:VAULT_ROLE_ID = $oldRole }
+                }
+                Assert-MockCalled Write-Warning -ParameterFilter { $Message -like '*https://other.example*https://repo.example*' }
+            }
+
+            It "jx vault reset keeps extra copies and warns that jax still reads them" {
+                $fakeHome = Join-Path $TestDrive 'home-reset'
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                $legacy = Join-Path $fakeHome '.legacy-vault/token'
+                foreach ($p in @($primary, $legacy)) {
+                    New-Item -ItemType Directory -Path (Split-Path -Parent $p) -Force | Out-Null
+                    Set-Content -LiteralPath $p -Value 'tok'
+                }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ extraTokenPaths = @('.legacy-vault/token') } }
+                Mock Write-Warning {}
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Reset-JaxVault 6>$null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+                (Test-Path -LiteralPath $primary) | Should -BeFalse
+                (Test-Path -LiteralPath $legacy) | Should -BeTrue
+                Assert-MockCalled Write-Warning -Times 1 -ParameterFilter { $Message -like '*1 extraTokenPaths*legacy-vault*' }
+            }
+
+            It "reads hidden and bracketed copies through Get-JaxVaultToken and jx vault env" {
+                $fakeHome = Join-Path $TestDrive 'home-literal'
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                New-Item -ItemType Directory -Path (Split-Path -Parent $primary) -Force | Out-Null
+                Set-Content -LiteralPath $primary -Value 'jax-old'
+                (Get-Item -LiteralPath $primary).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+                Mock Get-JaxVaultInjectorTokenPath { $null }
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+                $oldHome = $HOME
+                $oldRole = $env:VAULT_ROLE_ID
+                Remove-Item Env:\VAULT_ROLE_ID -ErrorAction SilentlyContinue
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    foreach ($rel in @('.legacy-token', 'legacy[1]/token')) {
+                        $copy = Join-Path $fakeHome $rel
+                        New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($copy)) -Force | Out-Null
+                        [IO.File]::WriteAllText($copy, "copy-$rel")
+                        if ($IsWindows -and $rel.StartsWith('.')) {
+                            [IO.File]::SetAttributes($copy, [IO.FileAttributes]::Hidden)
+                        }
+                        Mock Get-JaxVaultPluginConfig { @{ extraTokenPaths = @($rel) } }.GetNewClosure()
+                        Get-JaxVaultToken | Should -Be "copy-$rel"
+                        ((Get-JaxVaultEnv) -join "`n").Contains("copy-$rel") | Should -BeTrue
+                        Remove-Item -LiteralPath $copy -Force
+                    }
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    if ($null -ne $oldRole) { $env:VAULT_ROLE_ID = $oldRole }
+                }
+            }
+
+            It "writes a bracketed copy into a new directory" {
+                $fakeHome = Join-Path $TestDrive 'home-bracket-write'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ address = 'https://cfg.example'; tokenDir = '.jax/repo/vault'; extraTokenPaths = @('legacy[1]/token') } }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Set-JaxVaultToken -Method token -VaultToken 'fresh' 6>$null | Out-Null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+                [IO.File]::ReadAllText((Join-Path $fakeHome 'legacy[1]/token')).Trim() | Should -Be 'fresh'
+            }
+
+            It "leaves an existing parent directory's mode alone (copy directly in HOME)" -Skip:$IsWindows {
+                $fakeHome = Join-Path $TestDrive 'home-mode'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                $homeMode = [IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute, OtherRead, OtherExecute'
+                [IO.File]::SetUnixFileMode($fakeHome, $homeMode)
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ address = 'https://cfg.example'; tokenDir = '.jax/repo/vault'; extraTokenPaths = @('.legacy-token') } }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Set-JaxVaultToken -Method token -VaultToken 'fresh' 6>$null | Out-Null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+                [IO.File]::GetUnixFileMode($fakeHome) | Should -Be $homeMode
+                [IO.File]::GetUnixFileMode((Join-Path $fakeHome '.legacy-token')) | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite')
+            }
+
+            It "refuses a symlink to the shared Vault CLI token file" -Skip:$IsWindows {
+                $fakeHome = Join-Path $TestDrive 'home-link'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                New-Item -ItemType SymbolicLink -Path (Join-Path $fakeHome 'alias-token') -Target (Join-Path $fakeHome '.vault-token') | Out-Null
+                Mock Write-Warning {}
+                $oldHome = $HOME
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @('alias-token') }).Count | Should -Be 0
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                }
+            }
+
+            It "refuses ~/.vault-token with a trailing separator or through a linked directory" -Skip:$IsWindows {
+                $fakeHome = Join-Path $TestDrive 'home-link-dir'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                New-Item -ItemType SymbolicLink -Path (Join-Path $fakeHome 'homelink') -Target $fakeHome | Out-Null
+                Mock Write-Warning {}
+                $oldHome = $HOME
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @('.vault-token/', 'homelink/.vault-token') }).Count | Should -Be 0
+                    @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @('homelink/legacy/token') }).Count | Should -Be 1
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                }
+                Assert-MockCalled Write-Warning -Times 2
+            }
+
+            It "warns when extraTokenPaths is not a path or a list" {
+                Mock Write-Warning {}
+                @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @{ a = 'b' } }).Count | Should -Be 0
+                @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = 5 }).Count | Should -Be 0
+                @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @(5, '.legacy-vault/token') }).Count | Should -Be 1
+                Assert-MockCalled Write-Warning -Times 3
+            }
+
+            It "removes a copy whose permissions cannot be restricted" {
+                $fakeHome = Join-Path $TestDrive 'home-perm-fail'
+                New-Item -ItemType Directory -Path $fakeHome -Force | Out-Null
+                $primary = Join-Path $fakeHome '.jax/repo/vault/token'
+                Mock Get-JaxVaultTokenPath { $primary }
+                Mock Get-JaxVaultPluginConfig { @{ address = 'https://cfg.example'; tokenDir = '.jax/repo/vault'; extraTokenPaths = @('.legacy-token') } }
+                Mock Get-JaxRepoRoot { '/tmp/repo' }
+                Mock Get-JaxConfig { @{ } }
+                Mock Set-JaxVaultTokenPermissions { throw 'chmod failed' } -ParameterFilter { $FileOnly }
+                Mock Write-Warning {}
+                $oldHome = $HOME
+                $oldToken = $env:VAULT_TOKEN
+                Set-Variable -Name HOME -Value $fakeHome -Scope Global -Force
+                try {
+                    Set-JaxVaultToken -Method token -VaultToken 'fresh' 6>$null | Out-Null
+                } finally {
+                    Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+                    $env:VAULT_TOKEN = $oldToken
+                }
+                (Test-Path -LiteralPath $primary) | Should -BeTrue
+                (Test-Path -LiteralPath (Join-Path $fakeHome '.legacy-token')) | Should -BeFalse
+                Assert-MockCalled Write-Warning -ParameterFilter { $Message -like '*chmod failed*' }
+            }
+
+            It "skips an invalid extra path instead of failing" {
+                Mock Write-Warning {}
+                $paths = @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @("bad`0path/token", '.legacy-vault/token') })
+                $paths.Count | Should -Be 1
+                Assert-MockCalled Write-Warning -Times 1 -ParameterFilter { $Message -like '*not a valid path*' }
+            }
+
+            It "treats paths differing only in case as distinct on Linux only" {
+                $primary = Join-Path $HOME '.jax/repo/vault/token'
+                $paths = @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ extraTokenPaths = @('.jax/repo/Vault/token') } -PrimaryTokenPath $primary)
+                $paths.Count | Should -Be ($(if ($IsLinux) { 1 } else { 0 }))
+            }
+
+            It "reads only the repository token when extraTokenPaths is not configured" {
+                $primary = Join-Path $TestDrive 'only/token'
+                Resolve-JaxVaultSavedTokenPath -TokenPath $primary -VaultConfig @{ tokenDir = 'repo' } | Should -Be $primary
+            }
+
+            It "returns nothing when extraTokenPaths is not configured" {
+                @(Get-JaxVaultExtraTokenPaths -VaultConfig @{ tokenDir = 'repo' }).Count | Should -Be 0
+            }
+        }
+
         Context "Get-JaxVaultEnv" {
             BeforeEach {
                 $script:envTokenPath = Join-Path $TestDrive 'envtest/token'

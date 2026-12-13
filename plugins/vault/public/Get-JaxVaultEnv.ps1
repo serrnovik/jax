@@ -28,9 +28,12 @@ function Get-JaxVaultEnv {
     }
 
     $tokenPath = Get-JaxVaultTokenPath -RepoRoot $repoRoot -Config $config
+    # Read the newest of the repository token and its extraTokenPaths copies;
+    # the issuer check stays on the repository token (only it has an address file).
+    $readPath = Resolve-JaxVaultSavedTokenPath -TokenPath $tokenPath -VaultConfig $vaultCfg
     $token = $null
-    if (Test-Path -LiteralPath $tokenPath -PathType Leaf) {
-        try { $token = ([string](Get-Content -LiteralPath $tokenPath -Raw -ErrorAction Stop)).Trim() } catch {}
+    if (Test-Path -LiteralPath $readPath -PathType Leaf) {
+        try { $token = ([string](Get-Content -LiteralPath $readPath -Raw -ErrorAction Stop)).Trim() } catch {}
     }
 
     $check = Test-JaxVaultTokenAddress -TokenPath $tokenPath -ConfiguredAddress $address
