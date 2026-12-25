@@ -6,7 +6,7 @@
 2. Run `Install-PSResource Jax -Scope CurrentUser -TrustRepository`.
 3. Run `Import-Module Jax`.
 4. Run `Install-JaxShellIntegration -Shell powershell` once so completion is
-   ready in every new PowerShell session, then run `jax help`.
+   ready in every new interactive session, then run `jax help`.
 
 Use `Install-Module Jax -Scope CurrentUser -Repository PSGallery` when
 PowerShellGet v2 is the available package manager.

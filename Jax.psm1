@@ -321,10 +321,14 @@ function Install-JaxShellIntegration {
 # >>> jax CLI >>>
 `$jaxProfileModulePath = '$escapedModulePath'
 if (Test-Path -LiteralPath `$jaxProfileModulePath -PathType Leaf) {
-    Get-Module Jax |
-        Where-Object Path -NE `$jaxProfileModulePath |
-        Remove-Module -Force
-    Import-Module `$jaxProfileModulePath -Global -Force -DisableNameChecking
+    # A one-shot shell (pwsh -Command, -File) gets the commands without the module.
+    `$jaxOneShotShell = Join-Path (Split-Path -Parent `$jaxProfileModulePath) 'shell/Jax.OneShotShell.ps1'
+    if (-not ((Test-Path -LiteralPath `$jaxOneShotShell -PathType Leaf) -and (& `$jaxOneShotShell))) {
+        Get-Module Jax |
+            Where-Object Path -NE `$jaxProfileModulePath |
+            Remove-Module -Force
+        Import-Module `$jaxProfileModulePath -Global -Force -DisableNameChecking
+    }
 }
 # <<< jax CLI <<<
 "@
@@ -341,10 +345,14 @@ if ([string]::IsNullOrWhiteSpace($jaxProfileModulePath)) {
     }
 }
 if (-not [string]::IsNullOrWhiteSpace($jaxProfileModulePath)) {
-    Get-Module Jax |
-        Where-Object Path -NE $jaxProfileModulePath |
-        Remove-Module -Force
-    Import-Module $jaxProfileModulePath -Global -Force -DisableNameChecking
+    # A one-shot shell (pwsh -Command, -File) gets the commands without the module.
+    $jaxOneShotShell = Join-Path (Split-Path -Parent $jaxProfileModulePath) 'shell/Jax.OneShotShell.ps1'
+    if (-not ((Test-Path -LiteralPath $jaxOneShotShell -PathType Leaf) -and (& $jaxOneShotShell))) {
+        Get-Module Jax |
+            Where-Object Path -NE $jaxProfileModulePath |
+            Remove-Module -Force
+        Import-Module $jaxProfileModulePath -Global -Force -DisableNameChecking
+    }
 }
 # <<< jax CLI <<<
 '@

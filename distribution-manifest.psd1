@@ -1,5 +1,5 @@
 @{
-    Version = '0.1.28'
+    Version = '0.1.29'
     Files = @(
         'VERSION'
         'LICENSE'

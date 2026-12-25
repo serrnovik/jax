@@ -24,8 +24,13 @@ Install-Module Jax -Scope CurrentUser -Repository PSGallery
 
 The one-time shell-integration command imports the newest installed Jax module
 from your PowerShell profile, so `jax`, `jx`, `jxs`, and their completion are
-ready before the first Tab press in every new PowerShell session. Without it,
+ready before the first Tab press in every new interactive session. Without it,
 module auto-loading makes commands available only after their first invocation.
+
+A PowerShell started for one command (`pwsh -Command`, `pwsh -File`) gets the
+same `jax`, `jx`, and `jxs` commands without loading the module, so scripts and
+coding agents start faster. A script that calls a module function such as
+`Invoke-Jax` there must import Jax first.
 
 ### Use from zsh or bash
 
