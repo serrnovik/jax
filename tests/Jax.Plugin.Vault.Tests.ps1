@@ -365,6 +365,17 @@ Describe "Jax.Plugin.Vault" {
                 Mock Get-JaxConfig { @{ } }
                 Mock Update-JaxVaultRepoConfig { @{ } }
                 Mock Read-JaxPromptBool { return $false }
+                # The code looks for the vault program itself, which CI machines do not have.
+                Mock Get-Command {
+                    [pscustomobject]@{ Source = '/test/bin/vault' }
+                } -ParameterFilter { $Name -eq 'vault' }
+                Mock Invoke-JaxNativeCommandWithStandardInput {
+                    return [pscustomobject]@{
+                        ExitCode = 0
+                        StdOut   = '{"auth":{"client_token":"vault-orphan-token","lease_duration":28800}}'
+                        StdErr   = ''
+                    }
+                }
 
                 $oldAddr = $env:VAULT_ADDR
                 try {
